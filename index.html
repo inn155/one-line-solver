@@ -1,62 +1,172 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="id">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>single line block Solver</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Unggah gambar puzzle, tandai titik awal dan akhir, lalu temukan jalur satu garis."
+    />
+    <meta name="theme-color" content="#f5f7f5" />
+    <title>One Line Solver — Selesaikan puzzle satu garis</title>
   </head>
   <body>
-    <div class="container">
-        <h1>🧩 single line block Solver</h1>
-        <p class="subtitle">Upload & Selesaikan Puzzle Apapun</p>
+    <main class="app-shell">
+      <header class="app-header">
+        <a class="brand" href="/" aria-label="One Line Solver, beranda">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path d="M5 6.5h5.5V12H16v5.5h3" />
+              <circle cx="5" cy="6.5" r="1.5" />
+              <circle cx="19" cy="17.5" r="1.5" />
+            </svg>
+          </span>
+          <span>One Line <strong>Solver</strong></span>
+        </a>
+        <span class="header-note">Pemecah puzzle satu garis</span>
+      </header>
 
-        <div id="stepUpload">
-            <div class="upload-box" onclick="document.getElementById('imageInput').click()">
-                <p>📂 Klik untuk Upload Screenshot</p>
-                <input type="file" id="imageInput" accept="image/*">
-            </div>
+      <section class="intro" aria-labelledby="page-title">
+        <p class="eyebrow">PUZZLE, SELESAI.</p>
+        <h1 id="page-title">Temukan jalurnya.</h1>
+        <p class="subtitle">Unggah puzzle, tandai awal dan akhir, biarkan jalurnya ditemukan.</p>
+      </section>
+
+      <nav class="stepper" aria-label="Langkah penyelesaian">
+        <div class="step active" id="stepNavUpload" aria-current="step">
+          <span class="step-number">1</span><span>Unggah</span>
         </div>
-
-        <div id="stepCrop" style="display: none;">
-            <div class="img-wrapper">
-                <img id="imageToCrop" src="">
-            </div>
-            <button id="btnCrop" class="btn btn-primary">✂️ Potong Gambar (Crop)</button>
+        <span class="step-connector" aria-hidden="true"></span>
+        <div class="step" id="stepNavCrop">
+          <span class="step-number">2</span><span>Potong</span>
         </div>
+        <span class="step-connector" aria-hidden="true"></span>
+        <div class="step" id="stepNavSolve">
+          <span class="step-number">3</span><span>Tandai &amp; cari</span>
+        </div>
+      </nav>
 
-        <div id="stepSolve" style="display: none;">
-            <div class="step-indicator" id="instructionText">
-                Tentukan jumlah kotak, lalu set Start & Finish.
+      <section class="workspace" aria-label="Area kerja puzzle">
+        <section id="stepUpload" class="step-content" aria-labelledby="uploadTitle">
+          <div class="section-heading">
+            <div>
+              <span class="section-kicker">LANGKAH 01</span>
+              <h2 id="uploadTitle">Mulai dengan gambar</h2>
             </div>
+            <span class="step-count">01 / 03</span>
+          </div>
+          <label class="upload-box" id="uploadBox" for="imageInput" tabindex="0">
+            <span class="upload-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none">
+                <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14.5v4A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-4" />
+              </svg>
+            </span>
+            <span class="upload-title">Pilih gambar puzzle</span>
+            <span class="upload-hint">atau tarik dan letakkan di sini</span>
+            <span class="upload-filetypes">PNG, JPG, atau WEBP</span>
+            <input type="file" id="imageInput" accept="image/*" aria-label="Pilih gambar puzzle" tabindex="-1" />
+          </label>
+          <p class="privacy-note">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="3" y="7" width="10" height="7" rx="1.5" />
+              <path d="M5.5 7V4.5a2.5 2.5 0 0 1 5 0V7" />
+            </svg>
+            Gambar diproses langsung di perangkat Anda.
+          </p>
+        </section>
 
-            <div class="canvas-wrapper">
-                <canvas id="resultCanvas"></canvas>
+        <section id="stepCrop" class="step-content" aria-labelledby="cropTitle" hidden>
+          <div class="section-heading">
+            <div>
+              <span class="section-kicker">LANGKAH 02</span>
+              <h2 id="cropTitle">Atur area puzzle</h2>
+              <p class="section-description">Geser dan ubah ukuran bingkai agar hanya mencakup papan puzzle.</p>
             </div>
+            <span class="step-count">02 / 03</span>
+          </div>
+          <div class="image-stage crop-stage">
+            <img id="imageToCrop" alt="Gambar puzzle yang akan dipotong" />
+          </div>
+          <div class="action-row">
+            <button type="button" class="button button-secondary" id="btnChooseAnother">Ganti gambar</button>
+            <button type="button" id="btnCrop" class="button button-primary">
+              Gunakan area ini
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 10h12m-5-5 5 5-5 5" /></svg>
+            </button>
+          </div>
+        </section>
 
-            <div class="control-panel">
-                <div class="row">
-                    <div class="col">
-                        <label>Kolom (Samping)</label>
-                        <input type="number" id="inputCols" value="5">
-                    </div>
-                    <div class="col">
-                        <label>Baris (Bawah)</label>
-                        <input type="number" id="inputRows" value="6">
-                    </div>
+        <section id="stepSolve" class="step-content" aria-labelledby="solveTitle" hidden>
+          <div class="section-heading">
+            <div>
+              <span class="section-kicker">LANGKAH 03</span>
+              <h2 id="solveTitle">Tandai titik puzzle</h2>
+              <p class="section-description">Atur kisi, lalu pilih kotak awal dan akhir pada gambar.</p>
+            </div>
+            <span class="step-count">03 / 03</span>
+          </div>
+
+          <div class="image-stage board-stage">
+            <canvas
+              id="resultCanvas"
+              tabindex="0"
+              role="application"
+              aria-label="Papan puzzle. Klik kotak untuk menandai titik; gunakan tombol panah dan Enter untuk navigasi keyboard."
+              aria-describedby="instructionText"
+            ></canvas>
+          </div>
+
+          <div class="solver-controls">
+            <div class="grid-controls">
+              <div class="control-heading">
+                <span class="control-title">Ukuran kisi</span>
+                <span class="control-hint">Sesuaikan dengan jumlah kotak</span>
+              </div>
+              <div class="grid-fields">
+                <div class="field">
+                  <label for="inputCols">Kolom</label>
+                  <input type="number" id="inputCols" value="5" min="1" step="1" inputmode="numeric" />
                 </div>
+                <div class="field">
+                  <label for="inputRows">Baris</label>
+                  <input type="number" id="inputRows" value="6" min="1" step="1" inputmode="numeric" />
+                </div>
+              </div>
             </div>
 
-            <div class="row">
-                <button id="modeStart" class="btn btn-tool col active">🟢 Set Start</button>
-                <button id="modeEnd" class="btn btn-tool col">🔴 Set Finish</button>
+            <div class="point-controls" aria-label="Pilih titik yang akan ditandai">
+              <span class="control-title">Pilih titik</span>
+              <div class="point-buttons">
+                <button type="button" id="modeStart" class="point-button active" aria-pressed="true">
+                  <span class="point-dot start-dot" aria-hidden="true"></span>
+                  Titik awal
+                </button>
+                <button type="button" id="modeEnd" class="point-button" aria-pressed="false">
+                  <span class="point-dot end-dot" aria-hidden="true"></span>
+                  Titik akhir
+                </button>
+              </div>
             </div>
 
-            <button id="btnProcess" class="btn btn-success" disabled>🚀 Selesaikan Puzzle</button>
-            <button onclick="location.reload()" class="btn" style="background:transparent; color:#888; margin-top:5px;">🔄 Ulangi dari Awal</button>
-        </div>
-    </div>
+            <p class="instruction" id="instructionText" role="status" aria-live="polite">
+              Pilih kotak untuk titik awal (hijau).
+            </p>
+            <button type="button" id="btnProcess" class="button button-primary solve-button" disabled>
+              <span class="solve-button-label">Temukan jalur</span>
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 10h13m-5-5 5 5-5 5" /></svg>
+            </button>
+            <button type="button" id="btnRestart" class="text-button">Mulai puzzle lain</button>
+          </div>
+        </section>
 
+        <p class="app-message" id="appMessage" role="alert" aria-live="assertive" hidden></p>
+      </section>
+
+      <footer class="app-footer">
+        <span>One Line Solver</span>
+        <span>Gratis · Berjalan di perangkat Anda</span>
+      </footer>
+    </main>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
