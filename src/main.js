@@ -1,11 +1,14 @@
 import './style.css'
 import Cropper from 'cropperjs'
 import 'cropperjs/dist/cropper.css'
+import { detectGrid, getGridGeometry, imageThreshold, nearestCenterIndex } from './grid-detection.js'
 
 let cropper
 let cleanCroppedImage = null
-let startPoint = null
-let endPoint = null
+let detectedGrid = null
+let startCell = null
+let endCell = null
+let gridDetectionFailed = false
 let inputMode = 'start'
 let solutionPath = null
 let cursorCell = { c: 0, r: 0 }
@@ -83,8 +86,8 @@ resultCanvas.addEventListener('click', (event) => {
   const x = (event.clientX - rect.left) * (resultCanvas.width / rect.width)
   const y = (event.clientY - rect.top) * (resultCanvas.height / rect.height)
   cursorCell = {
-    c: Math.min(dimensions.cols - 1, Math.floor(x / dimensions.cellW)),
-    r: Math.min(dimensions.rows - 1, Math.floor(y / dimensions.cellH)),
+    c: nearestCenterIndex(dimensions.geometry.xCenters, x),
+    r: nearestCenterIndex(dimensions.geometry.yCenters, y),
   }
   placePoint(cursorCell)
   resultCanvas.focus()
@@ -118,7 +121,7 @@ resultCanvas.addEventListener('focus', updateUI)
 resultCanvas.addEventListener('blur', updateUI)
 
 btnProcess.addEventListener('click', () => {
-  if (!startPoint || !endPoint || !cleanCroppedImage || btnProcess.disabled) return
+  if (!startCell || !endCell || !cleanCroppedImage || btnProcess.disabled) return
 
   btnProcess.disabled = true
   btnProcess.setAttribute('aria-busy', 'true')
@@ -134,17 +137,20 @@ btnProcess.addEventListener('click', () => {
       return
     }
 
-    const { cols, rows, cellW, cellH } = dimensions
-    const startNode = {
-      c: Math.floor(startPoint.x / cellW),
-      r: Math.floor(startPoint.y / cellH),
-    }
-    const endNode = {
-      c: Math.floor(endPoint.x / cellW),
-      r: Math.floor(endPoint.y / cellH),
-    }
-    const threshold = calculateThreshold(cleanCroppedImage.data)
-    const grid = buildGrid(cleanCroppedImage.data, resultCanvas.width, rows, cols, cellW, cellH, threshold, startNode, endNode)
+    const { cols, rows, geometry } = dimensions
+    const startNode = clampCell(startCell, cols, rows)
+    const endNode = clampCell(endCell, cols, rows)
+    const threshold = imageThreshold(cleanCroppedImage.data, resultCanvas.width, resultCanvas.height)
+    const grid = buildGrid(
+      cleanCroppedImage.data,
+      resultCanvas.width,
+      resultCanvas.height,
+      geometry,
+      threshold,
+      detectedGrid?.cellPolarity ?? 'bright',
+      startNode,
+      endNode,
+    )
 
     solutionPath = solveOneLine(grid, startNode, endNode, rows, cols)
     finishSolving()
@@ -212,16 +218,15 @@ function cropImage() {
   context.drawImage(croppedCanvas, 0, 0)
   cleanCroppedImage = context.getImageData(0, 0, resultCanvas.width, resultCanvas.height)
 
-  startPoint = null
-  endPoint = null
+  detectedGrid = detectGrid(cleanCroppedImage.data, resultCanvas.width, resultCanvas.height)
+  startCell = null
+  endCell = null
+  gridDetectionFailed = !detectedGrid
   solutionPath = null
   cursorCell = { c: 0, r: 0 }
 
-  const threshold = calculateThreshold(cleanCroppedImage.data)
-  const detectedCols = scanProfile(cleanCroppedImage.data, resultCanvas.width, resultCanvas.height, 'horizontal', threshold)
-  const detectedRows = scanProfile(cleanCroppedImage.data, resultCanvas.width, resultCanvas.height, 'vertical', threshold)
-  inputCols.value = detectedCols > 1 ? detectedCols : 5
-  inputRows.value = detectedRows > 1 ? detectedRows : 6
+  inputCols.value = detectedGrid ? String(detectedGrid.cols) : ''
+  inputRows.value = detectedGrid ? String(detectedGrid.rows) : ''
 
   if (cropper) {
     cropper.destroy()
@@ -230,10 +235,19 @@ function cropImage() {
   showStep('solve')
   setMode('start')
   updateUI()
+  if (gridDetectionFailed) {
+    instructionText.className = 'instruction error'
+    instructionText.textContent = 'Ukuran kisi tidak terdeteksi dengan yakin. Masukkan jumlah kolom dan baris untuk melanjutkan.'
+  }
 }
 
 function updateGrid() {
   solutionPath = null
+  const dimensions = getGridDimensions()
+  if (dimensions) {
+    startCell = clampCell(startCell, dimensions.cols, dimensions.rows)
+    endCell = clampCell(endCell, dimensions.cols, dimensions.rows)
+  }
   updateUI()
 }
 
@@ -260,7 +274,7 @@ function setMode(mode) {
   modeEndBtn.classList.toggle('active', mode === 'end')
   modeEndBtn.setAttribute('aria-pressed', String(mode === 'end'))
   updateUI()
-  if (modeChanged && startPoint && endPoint) {
+  if (modeChanged && startCell && endCell) {
     instructionText.textContent = mode === 'start'
       ? 'Titik awal aktif. Pilih kotak untuk memindahkan titik awal.'
       : 'Titik akhir aktif. Pilih kotak untuk memindahkan titik akhir.'
@@ -272,15 +286,11 @@ function placePoint(cell) {
   if (!dimensions || !cleanCroppedImage) return
 
   solutionPath = null
-  const point = {
-    x: (cell.c + 0.5) * dimensions.cellW,
-    y: (cell.r + 0.5) * dimensions.cellH,
-  }
   if (inputMode === 'start') {
-    startPoint = point
+    startCell = { c: cell.c, r: cell.r }
     setMode('end')
   } else {
-    endPoint = point
+    endCell = { c: cell.c, r: cell.r }
   }
   updateUI()
 }
@@ -299,8 +309,7 @@ function getGridDimensions() {
   return {
     cols,
     rows,
-    cellW: resultCanvas.width / cols,
-    cellH: resultCanvas.height / rows,
+    geometry: getGridGeometry(resultCanvas.width, resultCanvas.height, detectedGrid, cols, rows),
   }
 }
 
@@ -313,44 +322,54 @@ function updateUI() {
   if (!dimensions) {
     btnProcess.disabled = true
     instructionText.className = 'instruction error'
-    instructionText.textContent = 'Masukkan jumlah baris dan kolom yang valid, tidak melebihi ukuran gambar.'
+    instructionText.textContent = gridDetectionFailed
+      ? 'Ukuran kisi tidak terdeteksi dengan yakin. Masukkan jumlah kolom dan baris untuk melanjutkan.'
+      : 'Masukkan jumlah baris dan kolom yang valid, tidak melebihi ukuran gambar.'
     return
   }
 
-  const { cols, rows, cellW, cellH } = dimensions
+  const { cols, rows, geometry } = dimensions
+  cursorCell = clampCell(cursorCell, cols, rows)
   context.strokeStyle = 'rgba(255, 255, 255, 0.62)'
-  context.lineWidth = Math.max(1, Math.min(cellW, cellH) * 0.012)
-  for (let r = 0; r <= rows; r++) {
+  context.lineWidth = Math.max(1, Math.min(...geometry.cellWidths, ...geometry.cellHeights) * 0.012)
+  for (const y of geometry.yBounds) {
     context.beginPath()
-    context.moveTo(0, r * cellH)
-    context.lineTo(resultCanvas.width, r * cellH)
+    context.moveTo(0, y)
+    context.lineTo(resultCanvas.width, y)
     context.stroke()
   }
-  for (let c = 0; c <= cols; c++) {
+  for (const x of geometry.xBounds) {
     context.beginPath()
-    context.moveTo(c * cellW, 0)
-    context.lineTo(c * cellW, resultCanvas.height)
+    context.moveTo(x, 0)
+    context.lineTo(x, resultCanvas.height)
     context.stroke()
   }
 
   if (resultCanvas.matches(':focus')) {
     context.save()
     context.strokeStyle = '#238263'
-    context.lineWidth = Math.max(2, Math.min(cellW, cellH) * 0.035)
+    const cursorWidth = geometry.cellWidths[cursorCell.c]
+    const cursorHeight = geometry.cellHeights[cursorCell.r]
+    context.lineWidth = Math.max(2, Math.min(cursorWidth, cursorHeight) * 0.035)
     context.setLineDash([6, 4])
-    context.strokeRect(cursorCell.c * cellW + 2, cursorCell.r * cellH + 2, Math.max(1, cellW - 4), Math.max(1, cellH - 4))
+    context.strokeRect(
+      geometry.xBounds[cursorCell.c] + 2,
+      geometry.yBounds[cursorCell.r] + 2,
+      Math.max(1, cursorWidth - 4),
+      Math.max(1, cursorHeight - 4),
+    )
     context.restore()
   }
 
-  drawPoint(context, startPoint, '#279263', cellW, cellH)
-  drawPoint(context, endPoint, '#db6259', cellW, cellH)
+  if (startCell) drawCellPoint(context, startCell, '#279263', geometry)
+  if (endCell) drawCellPoint(context, endCell, '#db6259', geometry)
 
-  if (solutionPath) drawPath(context, solutionPath, cellW, cellH)
+  if (solutionPath) drawPath(context, solutionPath, geometry)
 
-  btnProcess.disabled = !(startPoint && endPoint)
+  btnProcess.disabled = !(startCell && endCell)
   if (!solutionPath) {
     instructionText.className = 'instruction'
-    instructionText.textContent = startPoint && endPoint
+    instructionText.textContent = startCell && endCell
       ? 'Kedua titik sudah ditandai. Siap mencari jalur.'
       : inputMode === 'start'
         ? 'Pilih kotak untuk titik awal (hijau).'
@@ -358,39 +377,70 @@ function updateUI() {
   }
 }
 
-function drawPoint(context, point, color, cellW, cellH) {
-  if (!point) return
+function drawCellPoint(context, cell, color, geometry) {
+  const centerX = geometry.xCenters[cell.c]
+  const centerY = geometry.yCenters[cell.r]
+  const cellW = geometry.cellWidths[cell.c]
+  const cellH = geometry.cellHeights[cell.r]
   const radius = Math.max(5, Math.min(cellW, cellH) * 0.22)
   context.fillStyle = color
   context.beginPath()
-  context.arc(point.x, point.y, radius, 0, Math.PI * 2)
+  context.arc(centerX, centerY, radius, 0, Math.PI * 2)
   context.fill()
   context.strokeStyle = '#fff'
   context.lineWidth = Math.max(2, radius * 0.2)
   context.stroke()
 }
 
-function buildGrid(data, width, rows, cols, cellW, cellH, threshold, startNode, endNode) {
+function clampCell(cell, cols, rows) {
+  if (!cell) return null
+  return {
+    c: Math.max(0, Math.min(cols - 1, cell.c)),
+    r: Math.max(0, Math.min(rows - 1, cell.r)),
+  }
+}
+
+function buildGrid(data, width, height, geometry, threshold, polarity, startNode, endNode) {
+  const { rows, cols, xCenters, yCenters, cellWidths, cellHeights } = geometry
   const grid = []
   for (let r = 0; r < rows; r++) {
     const row = []
     for (let c = 0; c < cols; c++) {
-      const x = Math.min(width - 1, Math.floor((c + 0.5) * cellW))
-      const y = Math.floor((r + 0.5) * cellH)
-      const index = (y * width + x) * 4
-      const brightness = (data[index] + data[index + 1] + data[index + 2]) / 3
+      const brightness = sampleCellBrightness(
+        data,
+        width,
+        height,
+        xCenters[c],
+        yCenters[r],
+        cellWidths[c],
+        cellHeights[r],
+      )
       const isEndpoint = (r === startNode.r && c === startNode.c) || (r === endNode.r && c === endNode.c)
-      row.push(isEndpoint || brightness > threshold ? 1 : 0)
+      const isCell = polarity === 'bright' ? brightness > threshold : brightness <= threshold
+      row.push(isEndpoint || isCell ? 1 : 0)
     }
     grid.push(row)
   }
   return grid
 }
 
+function sampleCellBrightness(data, width, height, centerX, centerY, cellWidth, cellHeight) {
+  const radius = Math.min(3, Math.floor(Math.min(cellWidth, cellHeight) * 0.08))
+  const values = []
+  for (let y = Math.max(0, Math.floor(centerY) - radius); y <= Math.min(height - 1, Math.floor(centerY) + radius); y++) {
+    for (let x = Math.max(0, Math.floor(centerX) - radius); x <= Math.min(width - 1, Math.floor(centerX) + radius); x++) {
+      const index = (y * width + x) * 4
+      values.push(Math.round(data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114))
+    }
+  }
+  values.sort((a, b) => a - b)
+  return values[Math.floor(values.length / 2)]
+}
+
 function finishSolving() {
   btnProcess.removeAttribute('aria-busy')
   solveButtonLabel.textContent = 'Temukan jalur'
-  btnProcess.disabled = !(startPoint && endPoint)
+  btnProcess.disabled = !(startCell && endCell)
 }
 
 function resetApp() {
@@ -403,8 +453,10 @@ function resetApp() {
   resultCanvas.width = 0
   resultCanvas.height = 0
   cleanCroppedImage = null
-  startPoint = null
-  endPoint = null
+  detectedGrid = null
+  startCell = null
+  endCell = null
+  gridDetectionFailed = false
   solutionPath = null
   cursorCell = { c: 0, r: 0 }
   inputCols.value = '5'
@@ -422,49 +474,6 @@ function showMessage(message) {
 function clearMessage() {
   appMessage.textContent = ''
   appMessage.hidden = true
-}
-
-function calculateThreshold(data) {
-  let sum = 0
-  let count = 0
-  for (let i = 0; i < data.length; i += 400) {
-    sum += (data[i] + data[i + 1] + data[i + 2]) / 3
-    count++
-  }
-  return (sum / count) + 10
-}
-
-function scanProfile(data, width, height, mode, threshold) {
-  const limitMain = mode === 'horizontal' ? width : height
-  const limitCross = mode === 'horizontal' ? height : width
-  const histogram = new Array(limitMain).fill(0)
-  const checks = [0.25, 0.5, 0.75]
-
-  for (let i = 0; i < limitMain; i++) {
-    let isBright = false
-    for (const ratio of checks) {
-      const x = mode === 'horizontal' ? i : Math.floor(limitCross * ratio)
-      const y = mode === 'horizontal' ? Math.floor(limitCross * ratio) : i
-      const index = (y * width + x) * 4
-      if ((data[index] + data[index + 1] + data[index + 2]) / 3 > threshold) {
-        isBright = true
-        break
-      }
-    }
-    if (isBright) histogram[i] = 1
-  }
-
-  let segments = 0
-  let inSegment = false
-  for (const pixel of histogram) {
-    if (pixel === 1 && !inSegment) {
-      segments++
-      inSegment = true
-    } else if (pixel === 0) {
-      inSegment = false
-    }
-  }
-  return segments
 }
 
 function solveOneLine(grid, start, end, rows, cols) {
@@ -495,18 +504,19 @@ function solveOneLine(grid, start, end, rows, cols) {
   return backtrack(start.r, start.c, 1, [])
 }
 
-function drawPath(context, path, cellW, cellH) {
+function drawPath(context, path, geometry) {
+  const smallestCell = Math.min(...geometry.cellWidths, ...geometry.cellHeights)
   context.save()
-  context.lineWidth = Math.max(3, Math.min(cellW, cellH) * 0.12)
+  context.lineWidth = Math.max(3, smallestCell * 0.12)
   context.strokeStyle = '#238263'
   context.lineCap = 'round'
   context.lineJoin = 'round'
-  context.shadowBlur = Math.min(cellW, cellH) * 0.16
+  context.shadowBlur = smallestCell * 0.16
   context.shadowColor = 'rgba(35, 130, 99, 0.45)'
   context.beginPath()
-  context.moveTo((path[0].c + 0.5) * cellW, (path[0].r + 0.5) * cellH)
+  context.moveTo(geometry.xCenters[path[0].c], geometry.yCenters[path[0].r])
   for (let i = 1; i < path.length; i++) {
-    context.lineTo((path[i].c + 0.5) * cellW, (path[i].r + 0.5) * cellH)
+    context.lineTo(geometry.xCenters[path[i].c], geometry.yCenters[path[i].r])
   }
   context.stroke()
   context.restore()
